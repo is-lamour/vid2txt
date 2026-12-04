@@ -1,0 +1,9 @@
+# Только для локальной транскрибации через WhisperX (main.py / transcriber.py).
+# Тяжёлая установка: подтягивает PyTorch и модели. Нужен Python 3.9–3.11,
+# ffmpeg в PATH, для GPU — CUDA toolkit (см. README).
+#
+# Ставится отдельно, не входит в базовые requirements.txt:
+#   pip install -r requirements-whisperx.txt
+
+whisperx>=3.1.1
+pyannote.audio>=3.1

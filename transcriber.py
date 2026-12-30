@@ -47,6 +47,8 @@ def transcribe(
     Returns:
         Список Utterance, отсортированный по времени начала.
     """
+    from media_utils import ensure_ffmpeg_on_path
+    ensure_ffmpeg_on_path()  # whisperx вызывает `ffmpeg` по имени
     import whisperx
 
     audio = Path(audio_path)
@@ -61,10 +63,20 @@ def transcribe(
     compute_type = "float16" if device == "cuda" else "int8"
 
     # 1. Транскрибация (алигнмент + таймкоды)
-    model = whisperx.load_model(model_size, device, compute_type=compute_type)
+    # VAD = silero: встроенная ONNX-модель, не зависит от torch.load и работает
+    # одинаково на Windows/macOS/Linux. На старых версиях whisperx, где параметра
+    # vad_method нет, откатываемся к вызову по умолчанию.
+    try:
+        model = whisperx.load_model(model_size, device, compute_type=compute_type,
+                                    vad_method="silero")
+    except TypeError:
+        model = whisperx.load_model(model_size, device, compute_type=compute_type)
     audio_data = whisperx.load_audio(str(audio))
     result = model.transcribe(audio_data, language=language)
     language = result.get("language", language)
+
+    if not result.get("segments"):
+        return []  # речи не найдено — не грузим модель выравнивания
 
     # 2. Выравнивание токенов для точных таймкодов
     align_model, metadata = whisperx.load_align_model(
@@ -83,7 +95,11 @@ def transcribe(
     if hf_token:
         from whisperx.diarize import DiarizationPipeline, assign_word_speakers
 
-        diarize_model = DiarizationPipeline(token=hf_token, device=device)
+        # В разных версиях whisperx аргумент называется token= или use_auth_token=
+        try:
+            diarize_model = DiarizationPipeline(token=hf_token, device=device)
+        except TypeError:
+            diarize_model = DiarizationPipeline(use_auth_token=hf_token, device=device)
         diarize_result = diarize_model(audio_data)
         if isinstance(diarize_result, tuple):
             diarize_segments, _ = diarize_result

@@ -24,9 +24,10 @@ from tkinter import filedialog, messagebox, scrolledtext, ttk
 import google_transcribe as gt
 from pdf_writer import generate_pdf, _format_ts
 
-# Хранение API-ключа. Приоритет: env-переменная -> Windows Credential Manager
-# (keyring, зашифровано и привязано к учётке Windows) -> файл в профиле пользователя
-# (вне папки проекта). Всё — чтобы ключ не лежал в репозитории/проекте.
+# Хранение API-ключа. Приоритет: env-переменная -> системное хранилище секретов
+# через keyring (Windows Credential Manager / macOS Keychain / Linux Secret Service)
+# -> файл в профиле пользователя (вне папки проекта). Всё — чтобы ключ не лежал
+# в репозитории/проекте.
 try:
     import keyring
     _HAS_KEYRING = True
@@ -38,14 +39,23 @@ _KEYRING_ACCT = "gemini_api_key"
 
 
 def _user_key_file() -> Path:
-    base = (os.environ.get("APPDATA")
-            or os.environ.get("XDG_CONFIG_HOME")
-            or str(Path.home()))
-    return Path(base) / "mp3txt" / ".api_key"
+    """Путь к файлу с ключом в профиле пользователя (вне папки проекта).
+
+    Windows: %APPDATA%\\mp3txt\\.api_key
+    macOS:   ~/Library/Application Support/mp3txt/.api_key
+    Linux:   $XDG_CONFIG_HOME/mp3txt/.api_key (или ~/.config)
+    """
+    if sys.platform == "darwin":
+        base = Path.home() / "Library" / "Application Support"
+    elif os.name == "nt":
+        base = Path(os.environ.get("APPDATA") or Path.home())
+    else:
+        base = Path(os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config"))
+    return base / "mp3txt" / ".api_key"
 
 
 def _load_key() -> str | None:
-    env = os.environ.get("GEMINI_API_KEY", "").strip()
+    env = (os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or "").strip()
     if env:
         return env
     if _HAS_KEYRING:
@@ -88,8 +98,12 @@ try:
 except Exception:
     _DND = False
 
-AUDIO_EXTS = (".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac", ".mp4", ".webm", ".opus")
+AUDIO_EXTS = (".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac", ".mp4", ".webm", ".opus",
+              ".mkv", ".mov", ".m4v", ".avi")
 DEFAULT_KEY_HINT = "вставьте API-ключ…"
+# Шрифты: на macOS нет Segoe UI / Consolas — берём системные
+UI_FONT = "Helvetica Neue" if sys.platform == "darwin" else "Segoe UI"
+MONO_FONT = "Menlo" if sys.platform == "darwin" else "Consolas"
 
 
 class App:
@@ -114,7 +128,7 @@ class App:
         header = tk.Frame(self.root)
         header.pack(fill="x", pady=(12, 4), padx=14)
         tk.Label(header, text="Аудио → текст по ролям и таймкодам",
-                 font=("Segoe UI", 15, "bold")).pack(anchor="w")
+                 font=(UI_FONT, 15, "bold")).pack(anchor="w")
         tk.Label(header, text="WhisperX/Gemini (Google AI) · готово к работе",
                  fg="#666").pack(anchor="w")
 
@@ -122,7 +136,7 @@ class App:
         self.drop = tk.Label(
             self.root, text="Перетащите аудиофайл сюда\nили нажмите «Выбрать файл…»",
             relief="groove", bd=2, bg="#f4f6f8", fg="#444",
-            font=("Segoe UI", 11), height=4, cursor="hand2",
+            font=(UI_FONT, 11), height=4, cursor="hand2",
         )
         self.drop.pack(fill="x", padx=14, pady=4)
         self.drop.bind("<Button-1>", lambda _e: self.choose_file())
@@ -206,7 +220,7 @@ class App:
         # state="normal", но ввод блокируется: так текст можно выделять и копировать
         # (при state="disabled" выделение/копирование в tkinter не работают).
         self.log = scrolledtext.ScrolledText(log_frame, height=12,
-                                             font=("Consolas", 9), wrap="word")
+                                             font=(MONO_FONT, 9), wrap="word")
         self.log.bind("<Key>", self._ro_key)
         self.log.pack(fill="both", expand=True, pady=(4, 0))
 

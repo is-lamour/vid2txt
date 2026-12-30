@@ -1,6 +1,8 @@
 # Только для локальной транскрибации через WhisperX (main.py / transcriber.py).
-# Тяжёлая установка: подтягивает PyTorch и модели. Нужен Python 3.9–3.11,
-# ffmpeg в PATH, для GPU — CUDA toolkit (см. README).
+# Тяжёлая установка: подтягивает PyTorch и модели. Нужен Python 3.9–3.11.
+# Windows/Linux: для GPU — CUDA toolkit. macOS (Apple Silicon): работает на CPU.
+# ffmpeg: встроенный imageio-ffmpeg подключается автоматически (см. media_utils.py),
+# системный нужен только как запасной вариант.
 #
 # Ставится отдельно, не входит в базовые requirements.txt:
 #   pip install -r requirements-whisperx.txt

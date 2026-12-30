@@ -36,9 +36,22 @@
 
 Выше — фрагмент готового PDF: имя спикера и интервал времени, затем текст реплики.
 
-## Установка (Windows)
+## Установка
 
-Нужен **Python 3.9–3.11** (WhisperX может не работать на 3.12+).
+Поддерживаются **Windows, macOS и Linux**. Нужен **Python 3.9–3.11**
+(WhisperX может не работать на 3.12+).
+
+**macOS / Linux:**
+
+```bash
+git clone https://github.com/<username>/vid2txt.git
+cd vid2txt
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+**Windows:**
 
 ```bash
 git clone https://github.com/<username>/vid2txt.git
@@ -49,7 +62,9 @@ pip install -r requirements.txt
 ```
 
 `requirements.txt` ставит лёгкие зависимости (Gemini + GUI + конвертер) за пару
-минут. Локальный WhisperX ставится отдельно и тяжелее — см. раздел ниже.
+минут. **ffmpeg устанавливать вручную не нужно** — он идёт в комплекте с пакетом
+`imageio-ffmpeg` (работает на Windows, macOS и Linux), `ffprobe` не требуется.
+Локальный WhisperX ставится отдельно и тяжелее — см. раздел ниже.
 
 ## Как пользоваться
 
@@ -59,7 +74,8 @@ pip install -r requirements.txt
 
 ```bash
 # подставить ключ в окружение (или передать флагом --api-key)
-set GOOGLE_API_KEY=AIza...
+export GOOGLE_API_KEY=AIza...               # macOS / Linux
+set GOOGLE_API_KEY=AIza...                  # Windows (cmd)
 
 python main_gemini.py test.mp3              # PDF рядом с файлом
 python main_gemini.py test.mp3 -o out.pdf   # свой путь
@@ -83,8 +99,13 @@ python main_gemini.py -t out.txt test.mp3   # дополнительно сох�
 
 ```bash
 pip install -r requirements-whisperx.txt
-# ffmpeg в PATH: winget install Gyan.FFmpeg
+# ffmpeg: встроенный (imageio-ffmpeg) подключается автоматически;
+# системный ставить не обязательно (Windows: winget install Gyan.FFmpeg,
+# macOS: brew install ffmpeg, Linux: apt install ffmpeg)
 ```
+
+На macOS (Apple Silicon) транскрибация идёт на CPU (CUDA недоступна);
+диаризация по голосу требует Hugging Face токен, как и на Windows.
 
 Для англ. распознавания и русского — язык определяется автоматически или вручную:
 
@@ -110,15 +131,21 @@ python main.py video.mp3 -m medium   # точнее, но медленнее
 
 ### Видео (WebM/MP4) → MP3
 
-Если на входе видеофайл из записи встречи или мессенджера, который распознаётся
-невнятно, сначала конвертируйте его в MP3 — графическая утилита с drag & drop:
+Если на входе видеофайл из записи встречи, веб-ролика или мессенджера,
+сначала конвертируйте его в MP3 — графическая утилита с drag & drop
+(поддерживаются `.webm`, `.mp4`, `.mkv`, `.mov`, `.m4v`, `.avi`, `.flv` и др.):
 
 ```bash
 python webm_to_mp3.py
 ```
 
-либо из командной строки внутри GUI-кода. Полученный `*.mp3` затем подайте в
-`main_gemini.py` или `main.py`.
+Или из командной строки без окна (MP3 создаётся рядом с видео):
+
+```bash
+python webm_to_mp3.py video.webm [ещё_видео.mp4 ...]
+```
+
+Полученный `*.mp3` затем подайте в `main_gemini.py` или `gui.py`.
 
 ### GUI
 
@@ -126,9 +153,13 @@ python webm_to_mp3.py
 python gui.py
 ```
 
-Окно с drag & drop: выберите/перетащите аудиофайл, вставьте API-ключ Gemini,
-нажмите «▶ Начать транскрибацию». Ключ сохраняется в защищённом хранилище Windows,
-а не в репозитории. Результат — PDF (+TXT) рядом с исходником.
+Окно с drag & drop: выберите/перетащите аудио- или видеофайл, вставьте API-ключ
+Gemini, нажмите «▶ Начать транскрибацию». Ключ сохраняется в системном хранилище
+секретов (Windows Credential Manager / macOS Keychain / Linux Secret Service), а не
+в репозитории. Результат — PDF (+TXT) рядом с исходником.
+
+На macOS первый запуск можно выполнить и без активации окружения:
+`.venv/bin/python gui.py` (или `.venv/bin/python webm_to_mp3.py`).
 
 ## Структура проекта
 - `main.py` — CLI локальной транскрибации (WhisperX).
@@ -137,7 +168,9 @@ python gui.py
 - `transcriber.py` — транскрибация + диаризация (WhisperX).
 - `pdf_writer.py` — генерация PDF.
 - `gui.py` — графический интерфейс на tkinter.
-- `webm_to_mp3.py` — конвертер WebM/MP4 → MP3.
+- `webm_to_mp3.py` — конвертер видео (WebM/MP4/…) → MP3.
+- `media_utils.py` — кроссплатформенные утилиты: поиск ffmpeg (PATH или встроенный
+  imageio-ffmpeg) и длительность аудио без ffprobe.
 
 ## Примечания
 - Для качественного разделения спикеров нужен чистый звук (без больших шумов).

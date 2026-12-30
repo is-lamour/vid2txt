@@ -26,6 +26,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from media_utils import ensure_ffmpeg_on_path, ffmpeg_exe, media_duration
 from transcriber import Utterance  # переиспользуем структуру реплики
 
 DEFAULT_MODEL = "gemini-3.6-flash"
@@ -168,7 +169,37 @@ def _parse_segments(text: str, offset: float) -> list[Utterance]:
     return out
 
 
-_ROLE_LINE_RE = re.compile(r"^\s*(\d+)\s*[:：\-–]\s*Спикер\s*(\d+)", re.IGNORECASE)
+# Строка разметки ролей от модели. Терпима к разным форматам ответа:
+#   "1: Спикер 1", "1. Спикер 1", "1) Спикер 1", "1 - Спикер 1", "1 — Спикер 1",
+#   "**1**: Спикер 1", "Сегмент 1: Спикер 1", "1: Голос 1", "1: Speaker 1"
+_ROLE_LINE_RE = re.compile(
+    r"^\s*[-*•]*\s*(?:сегмент\s*)?(\d+)\s*[*]*\s*[.:：\-–—)]\s*[*]*\s*"
+    r"(?:Спикер|Голос|Speaker|Участник)\s*[*]*\s*(\d+)",
+    re.IGNORECASE,
+)
+# Запасной вариант: строка начинается с номера и где-то дальше есть «Спикер N»
+_ROLE_LINE_LOOSE_RE = re.compile(
+    r"^\s*[-*•]*\s*(?:сегмент\s*)?(\d+)\b.*?(?:Спикер|Голос|Speaker|Участник)\s*[*]*\s*(\d+)",
+    re.IGNORECASE,
+)
+
+
+def _parse_role_mapping(resp: str, batch: list[int]) -> dict[int, str]:
+    """Разбирает ответ модели этапа 2 в словарь {номер сегмента в пачке: 'Спикер N'}."""
+    mapping: dict[int, str] = {}
+    loose: dict[int, str] = {}
+    for raw in resp.splitlines():
+        line = raw.strip()
+        m = _ROLE_LINE_RE.match(line)
+        if m:
+            mapping[int(m.group(1))] = f"Спикер {int(m.group(2))}"
+            continue
+        m = _ROLE_LINE_LOOSE_RE.match(line)
+        if m:
+            loose.setdefault(int(m.group(1)), f"Спикер {int(m.group(2))}")
+    for k, v in loose.items():
+        mapping.setdefault(k, v)
+    return mapping
 
 
 def _assign_roles(segments: list[Utterance], model: str, api_key: str,
@@ -230,13 +261,20 @@ def _assign_roles(segments: list[Utterance], model: str, api_key: str,
         )
         resp = gen_text(prompt, model, api_key)
 
-        mapping: dict[int, str] = {}
-        for raw in resp.splitlines():
-            m = _ROLE_LINE_RE.match(raw.strip())
-            if m:
-                k = int(m.group(1))
-                mapping[k] = f"Спикер {int(m.group(2))}"
-        # Если модель вернула чёткие номера через дефис "1-Спикер 2" — уже покрыто выше.
+        mapping = _parse_role_mapping(resp, batch)
+        matched = sum(1 for k in batch if mapping.get(k + 1))
+        if matched < len(batch) * 0.5:
+            # Ответ не в ожидаемом формате — один повтор с более строгим напоминанием
+            print(f"  [роли] распознано {matched}/{len(batch)} строк — повторяю запрос",
+                  flush=True)
+            print("  [роли] образец ответа: " +
+                  " | ".join(resp.splitlines()[:3])[:300], flush=True)
+            resp = gen_text(
+                prompt + "\n\nВАЖНО: формат ответа строго «1: Спикер 1», "
+                "по одной строке на сегмент, без маркдауна и пояснений.",
+                model, api_key,
+            )
+            mapping = _parse_role_mapping(resp, batch)
 
         # применяем к локальным позициям батча (k — глобальный индекс, в промпте k+1)
         for pos, k in enumerate(batch):
@@ -376,6 +414,7 @@ def _diarize_local(audio_path: str | Path, hf_token: str,
     Используем модель 3.1 напрямую, т.к. обёртка whisperx по умолчанию тянет
     другую gated-модель (speaker-diarization-community-1), на которую нет доступа.
     """
+    ensure_ffmpeg_on_path()  # whisperx.load_audio вызывает `ffmpeg` по имени
     import torch
     import whisperx
     from pyannote.audio import Pipeline
@@ -470,26 +509,27 @@ def transcribe_gemini(
     if not audio.exists():
         raise FileNotFoundError(f"Аудиофайл не найден: {audio}")
 
-    if "ffmpeg" not in (os.environ.get("PATH") or "").lower():
-        import shutil
-        if shutil.which("ffmpeg") is None:
-            raise FileNotFoundError("ffmpeg не найден в PATH (нужен для разбивки)")
+    ffmpeg = ffmpeg_exe()  # системный из PATH или встроенный imageio-ffmpeg
 
     tmp = Path(tempfile.mkdtemp(prefix="gmchunk_"))
     try:
         # ----- Этап 1: транскрибация по физическим кускам (без ролей) -----
         pattern = str(tmp / "chunk_%03d.mp3")
         cmd = [
-            "ffmpeg", "-y", "-i", str(audio), "-ac", "1", "-ar", "16000",
+            ffmpeg, "-y", "-i", str(audio), "-ac", "1", "-ar", "16000",
             "-f", "segment", "-segment_time", str(chunk_seconds),
             "-c:a", "libmp3lame", "-q:a", "5", pattern,
         ]
         subprocess.run(cmd, check=True, capture_output=True)
 
-        chunks = sorted(tmp.glob("chunk_*.mp3"))
+        # ffmpeg при делении «ровно по границе» может создать в конце пустой
+        # огрызок длиной в доли секунды — такие куски отбрасываем.
+        chunks = [c for c in sorted(tmp.glob("chunk_*.mp3")) if _duration(c) > 0.25]
         if not chunks:
             raise ApiError("ffmpeg не создал ни одного куска.")
-        print(f"Этап 1: разбито на {len(chunks)} кусков по {chunk_seconds // 60} мин", flush=True)
+        chunk_label = (f"{chunk_seconds // 60} мин" if chunk_seconds >= 60
+                       else f"{chunk_seconds} с")
+        print(f"Этап 1: разбито на {len(chunks)} кусков по {chunk_label}", flush=True)
 
         segments: list[Utterance] = []
 
@@ -608,12 +648,4 @@ def transcribe_gemini_files(*args, **kwargs) -> list[Utterance]:
 
 
 def _duration(path: Path) -> float:
-    out = subprocess.run(
-        ["ffprobe", "-v", "error", "-show_entries", "format=duration",
-         "-of", "default=noprint_wrappers=1:nokey=1", str(path)],
-        capture_output=True, text=True,
-    ).stdout.strip()
-    try:
-        return float(out)
-    except ValueError:
-        return 0.0
+    return media_duration(path)

@@ -1,17 +1,23 @@
 # Лёгкие зависимости (быстрый путь через Gemini + GUI + конвертер).
-# Всё ставится за пару минут и не требует CUDA / больших моделей.
+# Ставится за пару минут и не требует CUDA / больших моделей.
+# Работает на Windows, macOS и Linux.
 
-# Генерация PDF (поддержка кириллицы)
-reportlab>=4.0
+# Генерация PDF (поддержка кириллицы).
+# reportlab 5.x требует Python 3.10+, для Python 3.9 ставим ветку 4.x.
+reportlab>=4.0,<5; python_version < "3.10"
+reportlab>=4.0; python_version >= "3.10"
 
 # Drag & drop в GUI (опционально: без пакета интерфейс просто работает без перетаскивания)
 tkinterdnd2>=0.4
 
-# Конвертер WebM/MP4 -> MP3 (webm_to_mp3.py)
+# Конвертер видео -> MP3 и разбивка аудио для Gemini (ffmpeg в комплекте,
+# системный ffmpeg/ffprobe не обязателен)
 imageio-ffmpeg>=0.4
 
-# Хранение API-ключа в Windows Credential Manager (опционально, см. gui.py)
+# Хранение API-ключа в системном хранилище секретов
+# (Windows Credential Manager / macOS Keychain / Linux Secret Service).
+# Опционально: без него ключ хранится в файле в профиле пользователя (см. gui.py)
 keyring>=24
 
 # Для локальной (офлайн) транскрибации через WhisperX — см. requirements-whisperx.txt
-# (не ставится по умолчанию: нужен torch/CUDA и это тяжёлая установка)
+# (не ставится по умолчанию: нужен torch и это тяжёлая установка)

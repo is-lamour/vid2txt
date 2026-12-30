@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from xml.sax.saxutils import escape as _xml_escape
 
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
@@ -25,19 +26,33 @@ SPEAKER_COLORS = [
 
 
 def _register_font() -> str:
-    """Регистрирует шрифт с поддержкой кириллицы (DejaVuSans)."""
+    """Регистрирует шрифт с поддержкой кириллицы (Windows / macOS / Linux)."""
     import reportlab
 
     rl_dir = Path(reportlab.__file__).parent
     candidates = [
+        # Windows
         Path("C:/Windows/Fonts/DejaVuSans.ttf"),
+        Path("C:/Windows/Fonts/Arial.ttf"),
+        # macOS
+        Path("/System/Library/Fonts/Supplemental/Arial.ttf"),
+        Path("/System/Library/Fonts/Supplemental/Arial Unicode.ttf"),
+        Path("/Library/Fonts/Arial.ttf"),
+        Path("/System/Library/Fonts/Supplemental/Verdana.ttf"),
+        # Linux
+        Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+        Path("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"),
+        # Шрифты из комплекта reportlab (Vera кириллицу не покрывает — только запасной вариант)
         rl_dir / "fonts" / "DejaVuSans.ttf",
         rl_dir / "fonts" / "ReportLab_DejaVuSans.ttf",
     ]
     for candidate in candidates:
         if candidate.exists():
-            pdfmetrics.registerFont(TTFont("Cyrillic", str(candidate)))
-            return "Cyrillic"
+            try:
+                pdfmetrics.registerFont(TTFont("Cyrillic", str(candidate)))
+                return "Cyrillic"
+            except Exception:
+                continue
     return "Helvetica"
 
 
@@ -73,7 +88,7 @@ def generate_pdf(utterances: list[Utterance], output: str | Path, title: str = "
         ),
     }
 
-    story = [Paragraph(title, styles["title"]), Spacer(1, 6)]
+    story = [Paragraph(_xml_escape(title), styles["title"]), Spacer(1, 6)]
 
     color_index = 0
     speaker_color: dict[str, colors.Color] = {}
@@ -85,11 +100,11 @@ def generate_pdf(utterances: list[Utterance], output: str | Path, title: str = "
     for u in utterances:
         c = speaker_color[u.speaker]
         head = Paragraph(
-            f'<font color="{c.hexval()}">{u.speaker}</font> '
+            f'<font color="{c.hexval()}">{_xml_escape(u.speaker)}</font> '
             f'<font color="#888888">{_format_ts(u.start)} – {_format_ts(u.end)}</font>',
             styles["speaker"],
         )
-        body = Paragraph(u.text, styles["body"])
+        body = Paragraph(_xml_escape(u.text), styles["body"])
         story.append(head)
         story.append(body)
 
